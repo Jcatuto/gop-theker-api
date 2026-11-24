@@ -1,0 +1,118 @@
+asyncapi: 2.6.0
+info:
+  title: API de Streaming de Telemetria en Temps Real — THEKER Robotics (Proposta ZYQORA)
+  version: 1.0.0
+  description: |
+    Contracte formal AsyncAPI per als canals WebSocket de baixa latència (< 2 ms en localhost) destinats al bucle de control dinàmic del braç robòtic (ex. nodes ROS 2 en C++).
+    
+    Inclou:
+    - **3 canals modulars independents** (`/ws/imu/acceleration`, `/ws/imu/orientation`, `/ws/load/force`) alineats amb la petició d'interfícies separades per mesura.
+    - **1 canal agregat sincronitzat** (`/ws/telemetry`) que emet en un sol missatge la lectura correlacionada pel mateix `seq` i `mcu_timestamp_us`.
+
+servers:
+  localControlHost:
+    url: ws://127.0.0.1:8000
+    protocol: ws
+    description: Servidor de streaming local a l'ordinador de control Linux
+
+channels:
+  /ws/imu/acceleration:
+    description: Flux en temps real d'acceleració triaxial (Low-g ±16g) i pic d'impacte (High-g ±256g)
+    subscribe:
+      operationId: subscribeImuAcceleration
+      message:
+        name: AccelerationStreamMessage
+        payload:
+          type: object
+          required: [timestamp_ms, mcu_timestamp_us, seq, ax, ay, az, norm_ms2, unit, high_g, status]
+          properties:
+            timestamp_ms: { type: integer }
+            mcu_timestamp_us: { type: integer }
+            seq: { type: integer }
+            ax: { type: number }
+            ay: { type: number }
+            az: { type: number }
+            norm_ms2: { type: number }
+            unit: { type: string, const: "m/s^2" }
+            high_g:
+              type: object
+              properties:
+                peak_g: { type: number }
+                peak_ms2: { type: number }
+                impact_detected: { type: boolean }
+                threshold_g: { type: number }
+            status: { type: string, enum: [ok, stale, degraded, uncalibrated, fault] }
+
+  /ws/imu/orientation:
+    description: Flux en temps real d'orientació 3D (quaternió SFLP + Euler) i velocitat angular
+    subscribe:
+      operationId: subscribeImuOrientation
+      message:
+        name: OrientationStreamMessage
+        payload:
+          type: object
+          required: [timestamp_ms, mcu_timestamp_us, seq, quaternion, euler_deg, angular_velocity_rad_s, status]
+          properties:
+            timestamp_ms: { type: integer }
+            mcu_timestamp_us: { type: integer }
+            seq: { type: integer }
+            quaternion:
+              type: object
+              properties:
+                qw: { type: number }
+                qx: { type: number }
+                qy: { type: number }
+                qz: { type: number }
+            euler_deg:
+              type: object
+              properties:
+                roll: { type: number }
+                pitch: { type: number }
+                yaw: { type: number }
+            angular_velocity_rad_s:
+              type: object
+              properties:
+                wx: { type: number }
+                wy: { type: number }
+                wz: { type: number }
+            status: { type: string, enum: [ok, stale, degraded, uncalibrated, fault] }
+
+  /ws/load/force:
+    description: Flux en temps real de la força neta a la pinça (N) i massa estimada (kg)
+    subscribe:
+      operationId: subscribeLoadForce
+      message:
+        name: ForceStreamMessage
+        payload:
+          type: object
+          required: [timestamp_ms, mcu_timestamp_us, seq, force_n, estimated_mass_kg, raw_adc, calibrated, status]
+          properties:
+            timestamp_ms: { type: integer }
+            mcu_timestamp_us: { type: integer }
+            seq: { type: integer }
+            force_n: { type: number }
+            estimated_mass_kg: { type: number }
+            raw_adc: { type: integer }
+            tare_offset_adc: { type: integer }
+            scale_n_per_code: { type: number }
+            calibrated: { type: boolean }
+            overload_warning: { type: boolean }
+            status: { type: string, enum: [ok, stale, degraded, uncalibrated, fault] }
+
+  /ws/telemetry:
+    description: Canal sincronitzat recomanat per a ROS 2 amb acceleració, orientació i força del mateix instant físic
+    subscribe:
+      operationId: subscribeCombinedTelemetry
+      message:
+        name: CombinedTelemetryStreamMessage
+        payload:
+          type: object
+          required: [timestamp_ms, mcu_timestamp_us, seq, acceleration, orientation, force, status]
+          properties:
+            timestamp_ms: { type: integer }
+            mcu_timestamp_us: { type: integer }
+            seq: { type: integer }
+            acceleration: { type: object }
+            orientation: { type: object }
+            force: { type: object }
+            status: { type: string, enum: [ok, stale, degraded, uncalibrated, fault] }

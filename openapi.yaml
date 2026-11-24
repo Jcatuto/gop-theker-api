@@ -1,0 +1,562 @@
+openapi: 3.1.0
+info:
+  title: API de Telemetria i Control del Sensor de Canell — THEKER Robotics (Proposta ZYQORA)
+  version: 1.0.0
+  summary: Proposta d'API modular per al dispositiu sensor de braç robòtic (IMU ISM6HG256X + Cèl·lula ADS1220 sobre RS-485).
+  description: |
+    Contracte formal OpenAPI 3.1 proposat per **ZYQORA Enginyeria** per a **THEKER Robotics, S.L.**
+    
+    Cobreix:
+    - Els **5 endpoints oficials** requerits al plec (`/imu/acceleration`, `/imu/orientation`, `/load/force`, `/device/status`, `/device/config`), publicats sota `/api/v1/...` i com a àlies directes a l'arrel.
+    - Telemetria de doble canal d'acceleració (**Low-g ±16g** i **High-g ±256g** per detecció d'impactes) i quaternions en maquinari (SFLP).
+    - Endpoints de recuperació del **Buffer de Resiliència d'1 hora en RAM** (`/history`).
+    - Mecanismes de **seguretat operacional** (`X-API-Key`, bloqueig de tara amb càrrega activa i confirmació de reinici).
+  contact:
+    name: ZYQORA Enginyeria — Àrea de Comunicacions i Software (John Andreu & Arnau)
+servers:
+  - url: http://127.0.0.1:8000
+    description: Servidor local a l'ordinador de control del robot (Linux Host)
+  - url: http://127.0.0.1:8000/api/v1
+    description: Prefix versionat v1 recomanat
+
+tags:
+  - name: IMU
+    description: Mesures inercials (acceleració triaxial Low-g/High-g i orientació 3D en quaternions/Euler)
+  - name: Cèl·lula de Càrrega
+    description: Mesura de força a la pinça (galga extensomètrica + ADC ADS1220 24 bits)
+  - name: Dispositiu
+    description: Estat elèctric (48 V), diagnòstic del bus RS-485 i configuració segura
+  - name: Buffer de Resiliència
+    description: Recuperació de mostres del buffer circular d'1 hora en memòria RAM
+
+paths:
+  /api/v1/imu/acceleration:
+    get:
+      tags: [IMU]
+      summary: Obté l'última mesura d'acceleració triaxial (Low-g) i estat d'impacte (High-g)
+      operationId: getImuAcceleration
+      responses:
+        '200':
+          description: Snapshot d'acceleració en temps real
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccelerationResponse'
+
+  /api/v1/imu/orientation:
+    get:
+      tags: [IMU]
+      summary: Obté l'última orientació 3D (quaternió SFLP + Euler) i velocitat angular
+      operationId: getImuOrientation
+      responses:
+        '200':
+          description: Snapshot d'orientació i velocitat angular en temps real
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrientationResponse'
+
+  /api/v1/load/force:
+    get:
+      tags: [Cèl·lula de Càrrega]
+      summary: Obté l'última mesura de força aplicada (N), massa estimada (kg) i estat de calibratge
+      operationId: getLoadForce
+      responses:
+        '200':
+          description: Snapshot de força a l'extrem del braç
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ForceResponse'
+
+  /api/v1/device/status:
+    get:
+      tags: [Dispositiu]
+      summary: Obté l'estat elèctric (48 V), temperatura PCB, diagnòstic RS-485 i ocupació del buffer 1h
+      operationId: getDeviceStatus
+      responses:
+        '200':
+          description: Estat integral i diagnòstic del dispositiu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceStatusResponse'
+
+  /api/v1/device/config:
+    get:
+      tags: [Dispositiu]
+      summary: Consulta la configuració activa de freqüències, llindars i calibratge
+      operationId: getDeviceConfig
+      responses:
+        '200':
+          description: Configuració actual del sistema
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceConfigState'
+    post:
+      tags: [Dispositiu]
+      summary: Aplica canvis de configuració, tara de la galga, calibratge d'escala o reinici segur
+      operationId: updateDeviceConfig
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceConfigRequest'
+      responses:
+        '200':
+          description: Configuració o acció aplicada amb èxit i confirmada per la PCB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceConfigApplyResponse'
+        '400':
+          description: Paràmetres invàlids o reinici sense confirmació explícita (`confirm_reboot=true`)
+        '401':
+          description: Manca o és invàlida la capçalera `X-API-Key`
+        '409':
+          description: Conflicte de seguretat operacional (intent de tara amb càrrega activa > llindar sense `force_override=true`)
+
+  /api/v1/imu/acceleration/history:
+    get:
+      tags: [Buffer de Resiliència, IMU]
+      summary: Recupera l'històric d'acceleració des del buffer circular d'1 hora en RAM
+      operationId: getAccelerationHistory
+      parameters:
+        - $ref: '#/components/parameters/SinceSeqParam'
+        - $ref: '#/components/parameters/FromMsParam'
+        - $ref: '#/components/parameters/ToMsParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Finestra paginada de mostres d'acceleració
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccelerationHistoryResponse'
+
+  /api/v1/imu/orientation/history:
+    get:
+      tags: [Buffer de Resiliència, IMU]
+      summary: Recupera l'històric d'orientació des del buffer circular d'1 hora en RAM
+      operationId: getOrientationHistory
+      parameters:
+        - $ref: '#/components/parameters/SinceSeqParam'
+        - $ref: '#/components/parameters/FromMsParam'
+        - $ref: '#/components/parameters/ToMsParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Finestra paginada de mostres d'orientació
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrientationHistoryResponse'
+
+  /api/v1/load/force/history:
+    get:
+      tags: [Buffer de Resiliència, Cèl·lula de Càrrega]
+      summary: Recupera l'històric de força des del buffer circular d'1 hora en RAM
+      operationId: getForceHistory
+      parameters:
+        - $ref: '#/components/parameters/SinceSeqParam'
+        - $ref: '#/components/parameters/FromMsParam'
+        - $ref: '#/components/parameters/ToMsParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Finestra paginada de mostres de força
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ForceHistoryResponse'
+
+  /api/v1/telemetry/history:
+    get:
+      tags: [Buffer de Resiliència]
+      summary: Recupera mostres sincronitzades (IMU + Força) del buffer circular d'1 hora
+      operationId: getTelemetryHistory
+      parameters:
+        - $ref: '#/components/parameters/SinceSeqParam'
+        - $ref: '#/components/parameters/FromMsParam'
+        - $ref: '#/components/parameters/ToMsParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Finestra paginada de telemetria sincronitzada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CombinedTelemetryHistoryResponse'
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Clau d'accés local per protegir operacions crítiques (tara, calibratge, reinici)
+
+  parameters:
+    SinceSeqParam:
+      name: since_seq
+      in: query
+      required: false
+      description: Retorna mostres amb número de seqüència estrictament superior a `since_seq`
+      schema:
+        type: integer
+        minimum: 0
+    FromMsParam:
+      name: from_ms
+      in: query
+      required: false
+      description: Timestamp inicial (epoch ms UTC)
+      schema:
+        type: integer
+    ToMsParam:
+      name: to_ms
+      in: query
+      required: false
+      description: Timestamp final (epoch ms UTC)
+      schema:
+        type: integer
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      description: Nombre màxim de mostres a retornar (per defecte 200, màxim 5000)
+      schema:
+        type: integer
+        default: 200
+        minimum: 1
+        maximum: 5000
+
+  schemas:
+    DataHealthStatus:
+      type: string
+      enum: [ok, stale, degraded, uncalibrated, fault]
+      description: |
+        Estat de salut de la lectura:
+        - `ok`: Lectura recent (<100 ms), CRC vàlid i sensor calibrat.
+        - `stale`: Sense noves dades en >100 ms.
+        - `degraded`: Errors recents de CRC o salts de seqüència al bus RS-485.
+        - `uncalibrated`: Sensor pendent de calibratge/tara.
+        - `fault`: Fallada física de sensor, tensió 48V fora de rang o sobretemperatura.
+
+    HighGImpactInfo:
+      type: object
+      required: [peak_g, peak_ms2, impact_detected, threshold_g]
+      properties:
+        peak_g:
+          type: number
+          description: Pic màxim d'acceleració detectat pel canal High-g (±256g) de l'ISM6HG256X
+        peak_ms2:
+          type: number
+          description: Pic màxim expressat en m/s²
+        impact_detected:
+          type: boolean
+          description: True si `peak_g >= threshold_g`
+        threshold_g:
+          type: number
+          description: Llindar configurat en g per disparar alerta d'impacte
+
+    AccelerationResponse:
+      type: object
+      required: [timestamp_ms, mcu_timestamp_us, seq, ax, ay, az, norm_ms2, unit, high_g, status]
+      properties:
+        timestamp_ms:
+          type: integer
+        mcu_timestamp_us:
+          type: integer
+        seq:
+          type: integer
+        ax:
+          type: number
+        ay:
+          type: number
+        az:
+          type: number
+        norm_ms2:
+          type: number
+        unit:
+          type: string
+          default: "m/s^2"
+        high_g:
+          $ref: '#/components/schemas/HighGImpactInfo'
+        status:
+          $ref: '#/components/schemas/DataHealthStatus'
+
+    Quaternion3D:
+      type: object
+      required: [qw, qx, qy, qz]
+      properties:
+        qw: { type: number }
+        qx: { type: number }
+        qy: { type: number }
+        qz: { type: number }
+
+    EulerAnglesDeg:
+      type: object
+      required: [roll, pitch, yaw]
+      properties:
+        roll: { type: number }
+        pitch: { type: number }
+        yaw: { type: number }
+
+    AngularVelocityRadS:
+      type: object
+      required: [wx, wy, wz]
+      properties:
+        wx: { type: number }
+        wy: { type: number }
+        wz: { type: number }
+
+    OrientationResponse:
+      type: object
+      required: [timestamp_ms, mcu_timestamp_us, seq, quaternion, euler_deg, angular_velocity_rad_s, status]
+      properties:
+        timestamp_ms:
+          type: integer
+        mcu_timestamp_us:
+          type: integer
+        seq:
+          type: integer
+        quaternion:
+          $ref: '#/components/schemas/Quaternion3D'
+        euler_deg:
+          $ref: '#/components/schemas/EulerAnglesDeg'
+        angular_velocity_rad_s:
+          $ref: '#/components/schemas/AngularVelocityRadS'
+        status:
+          $ref: '#/components/schemas/DataHealthStatus'
+
+    ForceResponse:
+      type: object
+      required:
+        - timestamp_ms
+        - mcu_timestamp_us
+        - seq
+        - force_n
+        - estimated_mass_kg
+        - raw_adc
+        - tare_offset_adc
+        - scale_n_per_code
+        - calibrated
+        - overload_warning
+        - status
+      properties:
+        timestamp_ms: { type: integer }
+        mcu_timestamp_us: { type: integer }
+        seq: { type: integer }
+        force_n: { type: number, description: "Força neta en Newtons (N)" }
+        estimated_mass_kg: { type: number, description: "Massa equivalent estimada (kg) sota g=9.80665 m/s²" }
+        raw_adc: { type: integer, description: " Codi enter signat de 24 bits de l'ADS1220" }
+        tare_offset_adc: { type: integer }
+        scale_n_per_code: { type: number }
+        calibrated: { type: boolean }
+        overload_warning: { type: boolean, description: "True si |force_n| > 220 N (càrrega nominal 20 kg ≈ 196.1 N)" }
+        status:
+          $ref: '#/components/schemas/DataHealthStatus'
+
+    BusDiagnostics:
+      type: object
+      required:
+        - baudrate_bps
+        - mode
+        - crc_errors
+        - cobs_framing_errors
+        - packet_timeouts
+        - sequence_gaps
+        - total_packets_received
+        - last_rtt_ms
+      properties:
+        baudrate_bps: { type: integer }
+        mode: { type: string }
+        crc_errors: { type: integer }
+        cobs_framing_errors: { type: integer }
+        packet_timeouts: { type: integer }
+        sequence_gaps: { type: integer }
+        total_packets_received: { type: integer }
+        last_rtt_ms: { type: number }
+
+    ResilienceBufferStatus:
+      type: object
+      required:
+        - capacity_seconds
+        - max_samples
+        - stored_samples
+        - occupancy_pct
+      properties:
+        capacity_seconds: { type: integer }
+        max_samples: { type: integer }
+        stored_samples: { type: integer }
+        occupancy_pct: { type: number }
+        oldest_timestamp_ms: { type: [integer, 'null'] }
+        newest_timestamp_ms: { type: [integer, 'null'] }
+
+    DeviceStatusResponse:
+      type: object
+      required:
+        - timestamp_ms
+        - device_address
+        - firmware_version
+        - link_up
+        - bus_voltage_v
+        - voltage_in_range
+        - pcb_temperature_c
+        - bus_diagnostics
+        - resilience_buffer
+        - status
+      properties:
+        timestamp_ms: { type: integer }
+        device_address: { type: integer }
+        firmware_version: { type: string }
+        link_up: { type: boolean }
+        bus_voltage_v: { type: number }
+        voltage_in_range: { type: boolean }
+        pcb_temperature_c: { type: number }
+        bus_diagnostics:
+          $ref: '#/components/schemas/BusDiagnostics'
+        resilience_buffer:
+          $ref: '#/components/schemas/ResilienceBufferStatus'
+        status:
+          $ref: '#/components/schemas/DataHealthStatus'
+
+    SamplingRatesConfig:
+      type: object
+      required: [imu_hz, load_cell_hz, status_hz]
+      properties:
+        imu_hz: { type: integer, minimum: 10, maximum: 1000, default: 100 }
+        load_cell_hz: { type: integer, minimum: 10, maximum: 1000, default: 100 }
+        status_hz: { type: integer, minimum: 1, maximum: 50, default: 1 }
+
+    DeviceActionsRequest:
+      type: object
+      properties:
+        tare_load_cell:
+          type: boolean
+          default: false
+          description: Captura el valor ADC actual com a nou offset de tara (0 N)
+        calibrate_known_force_n:
+          type: [number, 'null']
+          default: null
+          description: Si s'indica una força patró coneguda (ex. 196.13 N per a 20 kg), recalcula el factor d'escala
+        reboot_device:
+          type: boolean
+          default: false
+        confirm_reboot:
+          type: boolean
+          default: false
+        force_override:
+          type: boolean
+          default: false
+          description: Permet forçar la tara encara que es detecti càrrega activa (>5 N)
+
+    DeviceConfigRequest:
+      type: object
+      properties:
+        sampling_rates:
+          $ref: '#/components/schemas/SamplingRatesConfig'
+        high_g_threshold_g:
+          type: number
+          minimum: 2.0
+          maximum: 256.0
+        safe_tare_max_force_n:
+          type: number
+          minimum: 0.5
+          maximum: 50.0
+        actions:
+          $ref: '#/components/schemas/DeviceActionsRequest'
+
+    DeviceConfigState:
+      type: object
+      required:
+        - device_address
+        - sampling_rates
+        - high_g_threshold_g
+        - safe_tare_max_force_n
+        - tare_offset_adc
+        - scale_n_per_code
+        - calibrated
+      properties:
+        device_address: { type: integer }
+        sampling_rates:
+          $ref: '#/components/schemas/SamplingRatesConfig'
+        high_g_threshold_g: { type: number }
+        safe_tare_max_force_n: { type: number }
+        tare_offset_adc: { type: integer }
+        scale_n_per_code: { type: number }
+        calibrated: { type: boolean }
+
+    DeviceConfigApplyResponse:
+      type: object
+      required: [applied, message, mcu_ack_received, current_config]
+      properties:
+        applied: { type: boolean }
+        message: { type: string }
+        mcu_ack_received: { type: boolean }
+        current_config:
+          $ref: '#/components/schemas/DeviceConfigState'
+
+    CombinedTelemetrySample:
+      type: object
+      required: [timestamp_ms, mcu_timestamp_us, seq, acceleration, orientation, force, status]
+      properties:
+        timestamp_ms: { type: integer }
+        mcu_timestamp_us: { type: integer }
+        seq: { type: integer }
+        acceleration:
+          $ref: '#/components/schemas/AccelerationResponse'
+        orientation:
+          $ref: '#/components/schemas/OrientationResponse'
+        force:
+          $ref: '#/components/schemas/ForceResponse'
+        status:
+          $ref: '#/components/schemas/DataHealthStatus'
+
+    AccelerationHistoryResponse:
+      type: object
+      required: [count, next_since_seq, items]
+      properties:
+        count: { type: integer }
+        next_since_seq: { type: [integer, 'null'] }
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccelerationResponse'
+
+    OrientationHistoryResponse:
+      type: object
+      required: [count, next_since_seq, items]
+      properties:
+        count: { type: integer }
+        next_since_seq: { type: [integer, 'null'] }
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrientationResponse'
+
+    ForceHistoryResponse:
+      type: object
+      required: [count, next_since_seq, items]
+      properties:
+        count: { type: integer }
+        next_since_seq: { type: [integer, 'null'] }
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ForceResponse'
+
+    CombinedTelemetryHistoryResponse:
+      type: object
+      required: [count, next_since_seq, items]
+      properties:
+        count: { type: integer }
+        next_since_seq: { type: [integer, 'null'] }
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CombinedTelemetrySample'
